@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 using Slafurry.Systems.InputHub;
 
@@ -5,6 +6,9 @@ using Slafurry.Systems.InputHub;
 /// Throwing. The hotbar drag (HotbarDragThrow) drives it: while dragging a slot it shows an aim
 /// line from the player to the cursor; on release the item flies from the player toward that
 /// point and lands there (unless it hits a wall or the kidnapper first).
+/// Auto aim: released near the kidnapper (or roughly toward him) with a clear line, the throw
+/// locks onto him, leads his movement and aims a little past him so it still has speed when
+/// it arrives. The aim line turns red while locked.
 /// </summary>
 public class PlayerThrow : MonoBehaviour
 {
@@ -21,12 +25,28 @@ public class PlayerThrow : MonoBehaviour
     [SerializeField] private Material _aimLineMaterial; // optional; falls back to Sprites/Default
     [SerializeField] private Color _aimMarkerColor = new Color(1f, 1f, 1f, 0.55f);
 
+    [Header("Auto Aim")]
+    [SerializeField] private bool _autoAim = true;
+    [Tooltip("Lock on when the release point is this close to the kidnapper (world units).")]
+    [SerializeField] private float _assistRadius = 3.5f;
+    [Tooltip("...or when it is within this angle of him, seen from the player.")]
+    [SerializeField] private float _assistAngle = 25f;
+    [Tooltip("Aim at least this far past him so the item is still flying fast when it reaches him.")]
+    [SerializeField] private float _overshoot = 2.5f;
+    [Tooltip("...and this fraction of the distance for far throws (arrives sooner, less to lead).")]
+    [SerializeField] private float _overshootPerUnit = 0.4f;
+    [SerializeField] private Color _lockColor = new Color(1f, 0.3f, 0.25f, 0.9f);
+
     private const float MarkerWorldSize = 1.0864f; // one level tile
 
     private PlayerInventory _inventory;
     private LineRenderer _aimLine;
     private SpriteRenderer _aimMarker;
     private bool _aiming;
+    private KidnapperBrain _kidnapper;
+    private KidnapperActions _kidnapperActions;
+    private Collider2D _kidnapperBody; // the trigger a thrown item has to touch
+    private int _wallMask;
 
     /// <summary>True while an aim is shown (a hotbar slot is being dragged).</summary>
     public bool IsAiming => _aiming;
@@ -36,7 +56,75 @@ public class PlayerThrow : MonoBehaviour
         !GameOutcome.IsFinished &&
         (PlayerHide.Instance == null || !PlayerHide.Instance.IsHidden);
 
-    private void Awake() => _inventory = GetComponent<PlayerInventory>();
+    private Collider2D _body;
+    private float _lastOvershoot;
+
+    private float Overshoot(float distance) => Mathf.Max(_overshoot, distance * _overshootPerUnit);
+
+    private Vector2 KidnapperCenter => _kidnapperBody != null
+        ? (Vector2)_kidnapperBody.bounds.center
+        : (Vector2)_kidnapper.transform.position;
+
+    // Throws start at her feet (the body collider), like interaction: against a top wall the
+    // sprite centre is inside the wall and an item spawned there would stop dead.
+    private Vector2 Origin
+    {
+        get
+        {
+            if (_body == null) _body = GetComponent<Collider2D>();
+            return _body != null ? (Vector2)_body.bounds.center : (Vector2)transform.position;
+        }
+    }
+
+    private void Awake()
+    {
+        _inventory = GetComponent<PlayerInventory>();
+        _wallMask = LayerMask.GetMask("Collider");
+    }
+
+    /// <summary>Where the throw really goes for a release at target: locked onto the kidnapper
+    /// (true) or simply toward the release point, clamped to range (false).</summary>
+    private bool ResolveLanding(Vector2 target, out Vector2 landing)
+    {
+        Vector2 from = Origin;
+        landing = ClampTarget(from, target);
+        if (_kidnapper == null)
+        {
+            _kidnapper = FindObjectOfType<KidnapperBrain>();
+            _kidnapperActions = _kidnapper != null ? _kidnapper.GetComponent<KidnapperActions>() : null;
+            if (_kidnapper != null)
+            {
+                var cols = _kidnapper.GetComponentsInChildren<Collider2D>();
+                _kidnapperBody = cols.FirstOrDefault(c => c.isTrigger) ?? cols.FirstOrDefault();
+            }
+        }
+        if (!_autoAim || _kidnapper == null || !_kidnapper.isActiveAndEnabled) return false;
+        Vector2 velocity = _kidnapperActions != null ? _kidnapperActions.Velocity : Vector2.zero;
+
+        Vector2 kid = KidnapperCenter;
+        float dist = Vector2.Distance(from, kid);
+        if (dist < 0.5f || dist > _maxRange) return false;
+
+        bool near = Vector2.Distance(target, kid) <= _assistRadius;
+        bool toward = Vector2.Angle(target - from, kid - from) <= _assistAngle;
+        if (!near && !toward) return false;
+        if (Physics2D.Linecast(from, kid, _wallMask).collider != null) return false; // wall in the way
+
+        // Lead him: item flies with linear drag toward a point L away, so it covers d after
+        // t = -ln(1 - d/L) / Drag. Two passes are plenty.
+        Vector2 aim = kid;
+        for (int i = 0; i < 2; i++)
+        {
+            float d = Vector2.Distance(from, aim) - _aimDistance;
+            float L = d + Overshoot(d);
+            float t = d > 0f ? -Mathf.Log(1f - d / L) / ThrownItem.Drag : 0f;
+            aim = kid + velocity * t;
+        }
+        Vector2 dir = (aim - from).normalized;
+        _lastOvershoot = Overshoot(Vector2.Distance(from, aim));
+        landing = aim + dir * _lastOvershoot;
+        return true;
+    }
 
     public bool CanThrowSlot(int slot)
     {
@@ -53,9 +141,15 @@ public class PlayerThrow : MonoBehaviour
         if (_aimLine == null) CreateAimVisuals();
         _aiming = true;
 
-        Vector2 from = transform.position;
-        Vector2 landing = ClampTarget(from, target);
+        Vector2 from = Origin;
+        bool locked = ResolveLanding(target, out Vector2 landing);
         Vector2 dir = (landing - from).normalized;
+        if (locked) landing -= dir * _lastOvershoot; // show the line ending on him, not past him
+
+        Color c = locked ? _lockColor : _aimLineColor;
+        _aimLine.startColor = c;
+        _aimLine.endColor = new Color(c.r, c.g, c.b, locked ? 0.7f : 0.2f);
+        _aimMarker.color = locked ? _lockColor : _aimMarkerColor;
 
         _aimLine.gameObject.SetActive(true);
         _aimLine.SetPosition(0, from + dir * _aimDistance);
@@ -89,12 +183,20 @@ public class PlayerThrow : MonoBehaviour
             return false;
         }
 
-        Vector2 from = transform.position;
-        Vector2 landing = ClampTarget(from, target);
+        Vector2 from = Origin;
+        bool locked = ResolveLanding(target, out Vector2 landing);
         Vector2 dir = (landing - from).normalized;
         if (dir.sqrMagnitude < 0.0001f) dir = Vector2.right;
 
-        Vector2 spawn = from + dir * _aimDistance;
+        // Locked on at point-blank range: start the item close to her so it doesn't appear
+        // already inside him (an item spawned inside his body never registers the hit).
+        float spawnDistance = _aimDistance;
+        if (locked)
+        {
+            float kidDistance = Vector2.Distance(from, KidnapperCenter);
+            spawnDistance = Mathf.Clamp(kidDistance - 0.9f, 0.1f, _aimDistance);
+        }
+        Vector2 spawn = from + dir * spawnDistance;
         float travel = Mathf.Max(0.1f, Vector2.Distance(spawn, landing));
         float speed = travel * ThrownItem.Drag; // linear drag → stops ~speed/drag later
 

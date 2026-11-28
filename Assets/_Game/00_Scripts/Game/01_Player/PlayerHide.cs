@@ -7,6 +7,9 @@ public class PlayerHide : MonoBehaviour
     public bool IsHidden { get; private set; }
     public HideArea CurrentArea { get; private set; }
 
+    /// <summary>While true, E doesn't bring the player out (tutorial: he is still in the room).</summary>
+    public static bool StayHidden;
+
     public event System.Action<bool> OnHideStateChanged;
 
     [Header("Player Visuals")]
