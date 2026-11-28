@@ -6,6 +6,9 @@ public class PhoneBattery : MonoBehaviour
 
     public static PhoneBattery Instance { get; private set; }
 
+    /// <summary>While true the battery doesn't drain (the tutorial).</summary>
+    public static bool HoldDrain;
+
     public float Percent { get; private set; }
 
     public event System.Action<float> OnChanged;
@@ -28,7 +31,7 @@ public class PhoneBattery : MonoBehaviour
 
     private void Update()
     {
-        if (Percent <= 0f) return;
+        if (Percent <= 0f || HoldDrain) return;
         if (_data.BatteryDrainPerSecond <= 0f) return;
         // The phone only drains once the player actually has it.
         if (PhonePresence.Instance != null && !PhonePresence.Instance.HasPhone) return;

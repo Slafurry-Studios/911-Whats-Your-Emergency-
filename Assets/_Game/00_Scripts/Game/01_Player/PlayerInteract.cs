@@ -93,6 +93,11 @@ public class PlayerInteract : BaseTrigger
         var hide = PlayerHide.Instance;
         if (hide != null && hide.IsHidden)
         {
+            if (PlayerHide.StayHidden)
+            {
+                Slafurry.UI.HUD.ObjectiveHUD.Toast("Not yet... he's still here.");
+                return;
+            }
             if (hide.CurrentArea != null) hide.CurrentArea.Interact();
             else hide.SetHidden(false);
             AddTriggerCount();

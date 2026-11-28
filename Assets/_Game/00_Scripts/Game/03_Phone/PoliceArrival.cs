@@ -15,6 +15,9 @@ public class PoliceArrival : MonoBehaviour
 
     public static PoliceArrival Instance { get; private set; }
 
+    /// <summary>While true the bar doesn't move (the tutorial, so nobody is rushed while learning).</summary>
+    public static bool Hold;
+
     public float Progress { get; private set; }
     public bool CallStarted { get; private set; }
     public bool HasArrived { get; private set; }
@@ -44,7 +47,7 @@ public class PoliceArrival : MonoBehaviour
             OnCallStarted?.Invoke();
         }
 
-        if (HasArrived || _secondsToArrive <= 0f) return;
+        if (Hold || HasArrived || _secondsToArrive <= 0f) return;
 
         float rate = 1f / _secondsToArrive;
         if (PhoneBattery.Instance != null && PhoneBattery.Instance.Percent <= 0f)

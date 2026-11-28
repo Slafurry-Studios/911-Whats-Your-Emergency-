@@ -61,13 +61,23 @@ public class KidnapperSensor : MonoBehaviour, ISoundListener
             SeenHidingIn = PlayerHide.Instance.CurrentArea;
         if (SeenHidingIn != null && (SeenHidingIn.IsBroken || !hidden)) SeenHidingIn = null;
 
-        SeesPlayer = !hidden && CanSee(_player.position);
+        // Look at her feet (the body collider), not the sprite centre: standing against a top
+        // wall the centre is inside the wall and she'd be invisible even right next to him.
+        SeesPlayer = !hidden && (CanSee(PlayerFeet()) || CanSee(_player.position));
         if (SeesPlayer)
         {
             LastSeenPosition = _player.position;
             LastSeenTime = Time.time;
         }
         _sawPlayerLastFrame = SeesPlayer;
+    }
+
+    private Collider2D _playerBody;
+
+    private Vector2 PlayerFeet()
+    {
+        if (_playerBody == null) _playerBody = _player.GetComponent<Collider2D>();
+        return _playerBody != null ? (Vector2)_playerBody.bounds.center : (Vector2)_player.position;
     }
 
     private bool CanSee(Vector2 target)
@@ -106,6 +116,14 @@ public class KidnapperSensor : MonoBehaviour, ISoundListener
         if (intensity < threshold) return;
         NoisePosition = origin;
         NoiseTime = Time.time;
+    }
+
+    /// <summary>Make him know where the player is right now, as if just seen (scripted moments).</summary>
+    public void RevealPlayer()
+    {
+        if (_player == null) return;
+        LastSeenPosition = _player.position;
+        LastSeenTime = Time.time;
     }
 
     // Brain tells the sensor when a memory has been dealt with.
